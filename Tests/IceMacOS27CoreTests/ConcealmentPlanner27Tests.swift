@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import IceMacOS27Core
 
@@ -48,6 +49,57 @@ struct ConcealmentPlanner27Tests {
         )
         #expect(ConcealmentPlanner27.allowlist(concealing: ["hidden.app"], running: candidates)
                 == ["existing.app", "new.app", "visible.app"])
+    }
+
+    @Test("Default-visible owners are allowed before relaunch, stale visible positions cannot undo a move")
+    func rememberedVisibleOwners() {
+        let order = ["returning.app:Item-0", "returning.app:Named", "hidden.app:Item-0", "always.app:Old", "invalid"]
+        let candidates = ConcealmentPlanner27.assessmentCandidates(
+            running: [], launching: [], saved: layout, visibleOrder: order
+        )
+        #expect(candidates == ["returning.app", "visible.app"])
+    }
+
+    @Test("New processes can publish immediately without opening the bar when they have no item")
+    func accessoryWithoutItem() {
+        let launches = [pid_t(31): "com.apple.WebKit.Networking", 32: "new.app"]
+        let candidates = ConcealmentPlanner27.assessmentCandidates(
+            running: [], launching: Set(launches.values), saved: layout
+        )
+        #expect(candidates.isSuperset(of: launches.values))
+        let owners = ConcealmentPlanner27.visibleItemOwners(saved: layout, visibleOrder: ["new.app.helper:Item-0"])
+        #expect(owners.isDisjoint(with: launches.values))
+        #expect(ConcealmentPlanner27.launchNeedingRecovery(
+            pending: launches, initiallyMissing: [31, 32], stillMissing: [31, 32],
+            visibleOwners: owners, currentBundleID: { launches[$0] }
+        ) == nil)
+    }
+
+    @Test("Explicit and remembered visible owners can still recover after two missing reads")
+    func missingOnRelaunch() {
+        let owners = ConcealmentPlanner27.visibleItemOwners(saved: layout, visibleOrder: ["returning.app:Item-0"])
+        for owner in ["visible.app", "returning.app"] {
+            #expect(ConcealmentPlanner27.launchNeedingRecovery(
+                pending: [5: owner], initiallyMissing: [5], stillMissing: [5],
+                visibleOwners: owners, currentBundleID: { _ in owner }
+            ) == owner)
+        }
+    }
+
+    @Test("Late publication, a stale process, and a move to hidden cancel recovery")
+    func cancelledRecovery() {
+        func recovery(_ first: Set<pid_t>, _ second: Set<pid_t>, owner: String? = "visible.app",
+                      visible: Set<String> = ["visible.app"]) -> String? {
+            ConcealmentPlanner27.launchNeedingRecovery(
+                pending: [5: "visible.app"], initiallyMissing: first, stillMissing: second,
+                visibleOwners: visible, currentBundleID: { _ in owner }
+            )
+        }
+        #expect(recovery([5], []) == nil)
+        #expect(recovery([], [5]) == nil)
+        #expect(recovery([5], [5], owner: nil) == nil)
+        #expect(recovery([5], [5], owner: "other.app") == nil)
+        #expect(recovery([5], [5], visible: []) == nil)
     }
 
     @Test("Live assertions conceal only what all of them conceal")

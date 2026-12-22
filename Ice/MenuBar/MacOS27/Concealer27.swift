@@ -102,6 +102,11 @@ final class Concealer27: ObservableObject {
         return stored.compactMapValues(MacOS27Section.init(rawValue:))
     }
 
+    private var visibleOrder: [String] {
+        let orders = Defaults.dictionary(forKey: .macOS27ItemOrder) as? [String: [String]]
+        return orders?[String(MacOS27Section.visible.rawValue)] ?? []
+    }
+
     /// Whether a click on a system item has to lift concealment to reach it.
     ///
     /// Only under assessment mode, which has MenuBarAgent ignore those clicks. With the native
@@ -335,7 +340,8 @@ final class Concealer27: ObservableObject {
                 native.releaseAll()
                 do {
                     let candidates = ConcealmentPlanner27.assessmentCandidates(
-                        running: running, launching: launchingVisible, saved: saved
+                        running: running, launching: launchingVisible, saved: saved,
+                        visibleOrder: self?.visibleOrder ?? []
                     )
                     try await controller.apply(target: target, running: candidates)
                 } catch {
@@ -355,13 +361,14 @@ final class Concealer27: ObservableObject {
         }
     }
 
-    /// Workspace can report an accessory app after its first status item was suppressed.
-    /// If widening the allowlist did not publish that item, lift the assertion once to let
-    /// MenuBarAgent lay it out, then restore the same sections.
+    /// First-time launches are allowed immediately by update(). Only a known owner
+    /// can justify releasing the whole bar. WebKit helpers also launch as accessories.
     private func checkVisibleLaunches(_ applications: [pid_t: String]) {
         guard backend == .assessment, isConcealing else { return }
-        for (pid, bundleID) in applications {
-            if savedLayout[bundleID] == .visible
+        let layout = savedLayout
+        let owners = ConcealmentPlanner27.visibleItemOwners(saved: layout, visibleOrder: visibleOrder)
+        for (pid, bundleID) in applications where owners.contains(bundleID) {
+            if layout[bundleID] == .visible
                 || NSRunningApplication(processIdentifier: pid)?.activationPolicy == .accessory {
                 visibleLaunchesToCheck[pid] = bundleID
             }
@@ -371,6 +378,9 @@ final class Concealer27: ObservableObject {
 
     private func scheduleVisibleLaunchCheck() {
         guard visibleLaunchCheck == nil, !visibleLaunchesToCheck.isEmpty else { return }
+        // Later arrivals get their own full settling interval.
+        let pending = visibleLaunchesToCheck
+        visibleLaunchesToCheck.removeAll()
         visibleLaunchCheck = Task { [weak self] in
             try? await Task.sleep(for: Self.settleAfterChange)
             guard let self else { return }
@@ -379,22 +389,24 @@ final class Concealer27: ObservableObject {
                 self.scheduleVisibleLaunchCheck()
             }
             await self.applyTask?.value
-            let pending = self.visibleLaunchesToCheck
-            self.visibleLaunchesToCheck.removeAll()
-            guard self.backend == .assessment, self.controller.isActive,
-                  self.suspendedUntil == nil, !self.isReordering else { return }
+            guard self.canRecoverVisibleLaunch else { return }
             let missing = await MenuBarItemProvider27.processesWithoutPublishedItems(Set(pending.keys))
-            let layout = self.savedLayout
-            guard self.backend == .assessment, self.controller.isActive,
-                  self.suspendedUntil == nil, !self.isReordering,
-                  missing.contains(where: { pid in
-                      guard let bundleID = pending[pid] else { return false }
-                      return layout[bundleID, default: .visible] == .visible
-                          && NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == bundleID
-                  }) else { return }
-            self.logger.notice("Refreshing the menu bar after a visible application launch")
+            guard !missing.isEmpty else { return }
+            try? await Task.sleep(for: Self.settleAfterChange)
+            guard self.canRecoverVisibleLaunch else { return }
+            let confirmed = await MenuBarItemProvider27.processesWithoutPublishedItems(missing)
+            guard self.canRecoverVisibleLaunch, let owner = ConcealmentPlanner27.launchNeedingRecovery(
+                pending: pending, initiallyMissing: missing, stillMissing: confirmed,
+                visibleOwners: ConcealmentPlanner27.visibleItemOwners(saved: self.savedLayout, visibleOrder: self.visibleOrder),
+                currentBundleID: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+            ) else { return }
+            self.logger.notice("Restoring missing menu bar item after launch of \(owner, privacy: .public)")
             await self.suspendReleased(for: .milliseconds(600))
         }
+    }
+
+    private var canRecoverVisibleLaunch: Bool {
+        backend == .assessment && controller.isActive && suspendedUntil == nil && !isReordering
     }
 
     /// Applies the native switch again while a hidden application launches.

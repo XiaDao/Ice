@@ -101,6 +101,27 @@ images are not included in the source patch. The user confirmed that light-mode
 nine-dot detail, the real Dropover glyph, and theme transitions all work in
 iteration 9. The native ordering fix was confirmed in iteration 6.
 
+## Menu bar flashing on helper launches (2026-12-22)
+
+Build `0.11.13-dev.2-macos27.11` (1132) narrows the launch recovery added in
+`e5ea294`. On macOS 27.2.1, repeated cache cleanup launched WebKit networking
+helpers. Each looked like a new accessory application with a missing status
+item. Ice released all assessment restrictions for 600 ms on each attempt.
+
+First-time apps still enter the allowlist at process check-in. The visible
+order now also preauthorizes returning owners that lack an explicit section.
+An explicit Hidden or Always Hidden assignment takes precedence over old
+positions. Only eligible known owners can trigger a recovery, after two
+missing reads and a fresh check of the process and section. An Accessibility
+timeout or failed child read cannot confirm a missing item.
+
+All 207 core tests passed. A no-item accessory reproduced the release on the
+previous build. Three launches on 1132 produced no release. Signed test apps
+in `/Applications` published items on first launch, relaunch and delayed
+creation while the hidden section stayed concealed. A test app run outside
+`/Applications` could still lose its item under assessment mode on both
+builds. These checks did not recreate the low-disk condition.
+
 ## Application menus mistaken for empty space (2026-10-29)
 
 Build `0.11.13-dev.2-macos27.10` (1131) protects the application-menu area when

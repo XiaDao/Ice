@@ -50,13 +50,17 @@ enum MenuBarItemProvider27 {
                     let application = AXUIElementCreateApplication(pid)
                     AXUIElementSetMessagingTimeout(application, 0.15)
                     var value: CFTypeRef?
-                    guard AXUIElementCopyAttributeValue(application, kAXExtrasMenuBarAttribute as CFString, &value) == .success,
-                          let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+                    let result = AXUIElementCopyAttributeValue(application, kAXExtrasMenuBarAttribute as CFString, &value)
+                    if result == .noValue || result == .attributeUnsupported {
                         return true
+                    }
+                    // Timeouts, invalid replies and failed child reads are inconclusive.
+                    guard result == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+                        return false
                     }
                     // The attribute is an AX element once its type ID has been checked.
                     let bar = unsafeBitCast(value, to: AXUIElement.self)
-                    return (elements(bar, kAXChildrenAttribute) ?? []).isEmpty
+                    return elements(bar, kAXChildrenAttribute)?.isEmpty == true
                 }
                 continuation.resume(returning: Set(missing))
             }

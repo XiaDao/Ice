@@ -47,16 +47,46 @@ enum ConcealmentPlanner27 {
         running.subtracting(concealed).sorted()
     }
 
-    /// Visible apps with saved positions can be allowed before they launch. The early workspace
-    /// notification also supplies first-time apps before they appear in the running snapshot.
+    /// The layout only records explicit assignments. The visible order also remembers
+    /// default-visible owners across launches. An old position must never override a move.
+    static func visibleItemOwners(saved: [String: MacOS27Section], visibleOrder: [String]) -> Set<String> {
+        var owners = SectionLayout27.bundles(in: [.visible], layout: saved)
+        for tag in visibleOrder {
+            if let owner = MenuBarItemIdentity27(imageCacheKey: tag)?.bundleID, saved[owner] == nil {
+                owners.insert(owner)
+            }
+        }
+        return owners
+    }
+
+    /// Allow known visible owners before they launch. The early workspace notification
+    /// also supplies first-time apps before they appear in the running snapshot.
     static func assessmentCandidates(
         running: Set<String>,
         launching: Set<String>,
-        saved: [String: MacOS27Section]
+        saved: [String: MacOS27Section],
+        visibleOrder: [String] = []
     ) -> Set<String> {
         running
-            .union(SectionLayout27.bundles(in: [.visible], layout: saved))
+            .union(visibleItemOwners(saved: saved, visibleOrder: visibleOrder))
             .union(launching.filter { saved[$0, default: .visible] == .visible })
+    }
+
+    /// An accessory process alone is not evidence of a missing status item. Only
+    /// recover a known owner if both probes agree and the same process is still visible.
+    static func launchNeedingRecovery(
+        pending: [pid_t: String],
+        initiallyMissing: Set<pid_t>,
+        stillMissing: Set<pid_t>,
+        visibleOwners: Set<String>,
+        currentBundleID: (pid_t) -> String?
+    ) -> String? {
+        for pid in initiallyMissing.intersection(stillMissing) {
+            if let owner = pending[pid], visibleOwners.contains(owner), currentBundleID(pid) == owner {
+                return owner
+            }
+        }
+        return nil
     }
 
     /// The applications concealed while all of the given sets are live.
